@@ -1,6 +1,7 @@
 package com.lmi.crm.service;
 
 import com.lmi.crm.dto.request.AddProspectRequest;
+import com.lmi.crm.dto.request.ProspectListFilters;
 import com.lmi.crm.dto.request.UpdateProspectRequest;
 import com.lmi.crm.dto.response.ApiResponse;
 import com.lmi.crm.dto.response.DuplicateCheckResponse;
@@ -19,7 +20,7 @@ public interface ProspectService {
     String requestProtectionExtension(Integer prospectId, Integer requestingUserId);
 
     Object getProspects(Integer requestingUserId, boolean getAll, ProspectType typeFilter,
-                        Integer licenseeIdFilter, Integer associateIdFilter, int page, int limit);
+                        Integer associateIdFilter, ProspectListFilters filters, int page, int limit);
 
     ProspectResponse getProspectDetail(Integer requestingUserId, Integer prospectId);
 
@@ -37,5 +38,6 @@ public interface ProspectService {
 
     List<DuplicateCheckResponse> checkDuplicateProspects(String companyName);
 
-    ProspectsPageResponse searchProspects(Integer requestingUserId, String q, String scope, ProspectType type, int page, int limit);
+    ProspectsPageResponse searchProspects(Integer requestingUserId, String q, String scope, ProspectType type,
+                                          ProspectListFilters filters, int page, int limit);
 }

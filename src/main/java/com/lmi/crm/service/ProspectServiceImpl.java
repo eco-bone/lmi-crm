@@ -6,6 +6,7 @@ import com.lmi.crm.dao.ProspectLicenseeRepository;
 import com.lmi.crm.dao.ProspectRepository;
 import com.lmi.crm.dao.UserRepository;
 import com.lmi.crm.dto.request.AddProspectRequest;
+import com.lmi.crm.dto.request.ProspectListFilters;
 import com.lmi.crm.dto.request.UpdateProspectRequest;
 import com.lmi.crm.dto.response.ApiResponse;
 import com.lmi.crm.dto.response.DuplicateCheckResponse;
@@ -42,6 +43,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -271,13 +273,15 @@ public class ProspectServiceImpl implements ProspectService {
     @Override
     @Transactional(readOnly = true)
     public Object getProspects(Integer requestingUserId, boolean getAll, ProspectType typeFilter,
-                               Integer licenseeIdFilter, Integer associateIdFilter, int page, int limit) {
+                               Integer associateIdFilter, ProspectListFilters filters, int page, int limit) {
 
         User requestingUser = userRepository.findById(requestingUserId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
 
-        log.info("getProspects — requestingUserId: {}, role: {}, getAll: {}, typeFilter: {}, licenseeIdFilter: {}, associateIdFilter: {}, page: {}, limit: {}",
-                requestingUserId, requestingUser.getRole(), getAll, typeFilter, licenseeIdFilter, associateIdFilter, page, limit);
+        log.info("getProspects — requestingUserId: {}, role: {}, getAll: {}, typeFilter: {}, associateIdFilter: {}, filters: {}, page: {}, limit: {}",
+                requestingUserId, requestingUser.getRole(), getAll, typeFilter, associateIdFilter, filters, page, limit);
+
+        requireLicenseeFilterAllowed(requestingUser, filters);
 
         boolean isAdmin = requestingUser.getRole() == UserRole.ADMIN || requestingUser.getRole() == UserRole.SUPER_ADMIN;
 
@@ -304,17 +308,8 @@ public class ProspectServiceImpl implements ProspectService {
             }
 
         } else if (isAdmin) {
-            if (licenseeIdFilter != null) {
-                List<Integer> prospectIds = prospectLicenseeRepository.findByLicenseeId(licenseeIdFilter)
-                        .stream().map(ProspectLicensee::getProspectId).toList();
-                prospects = prospectRepository.findByIdInAndDeletionStatusFalse(prospectIds);
-                if (associateIdFilter != null) {
-                    prospects = prospects.stream().filter(p -> associateIdFilter.equals(p.getAssociateId())).toList();
-                }
-                if (typeFilter != null) {
-                    prospects = prospects.stream().filter(p -> p.getType() == typeFilter).toList();
-                }
-            } else if (associateIdFilter != null) {
+            // Licensee filtering (Super Admin only) is applied below by applyFiltersAndSort.
+            if (associateIdFilter != null) {
                 prospects = prospectRepository.findByAssociateIdAndDeletionStatusFalse(associateIdFilter);
                 if (typeFilter != null) {
                     prospects = prospects.stream().filter(p -> p.getType() == typeFilter).toList();
@@ -342,6 +337,8 @@ public class ProspectServiceImpl implements ProspectService {
             globalPending = prospectRepository.countByStatusAndDeletionStatusFalse(ProspectStatus.PROVISIONAL);
         }
 
+        // Summary counts above describe the caller's whole scope; filters only narrow the page.
+        prospects = applyFiltersAndSort(prospects, filters);
         List<ProspectResponse> allResponses = toVisibleResponses(requestingUser, prospects);
 
         log.info("getProspects — requestingUserId: {}, overallTotal: {}, prospectCount: {}, clientCount: {}",
@@ -541,6 +538,59 @@ public class ProspectServiceImpl implements ProspectService {
         log.info("GET /api/prospects/{} — userId: {}, restricted: {}", prospectId, requestingUserId, response.isRestricted());
 
         return response;
+    }
+
+    /**
+     * Distinct cities of non-deleted prospects (optionally of one type), for the city filter dropdown.
+     * Values differing only in case or surrounding spaces are merged; the most common spelling is shown.
+     * Sorted alphabetically.
+     */
+    @Override
+    @Transactional(readOnly = true)
+    public List<String> getProspectCities(ProspectType type) {
+        List<String> cities = type == null ? prospectRepository.findCities() : prospectRepository.findCitiesByType(type);
+        Map<String, Map<String, Long>> spellingsByCity = cities.stream()
+                .map(String::trim)
+                .filter(c -> !c.isEmpty())
+                .collect(Collectors.groupingBy(String::toLowerCase,
+                        Collectors.groupingBy(c -> c, Collectors.counting())));
+
+        return spellingsByCity.values().stream()
+                .map(spellings -> spellings.entrySet().stream()
+                        .max(Map.Entry.<String, Long>comparingByValue()
+                                .thenComparing(Map.Entry.<String, Long>comparingByKey().reversed()))
+                        .orElseThrow().getKey())
+                .sorted(String.CASE_INSENSITIVE_ORDER)
+                .toList();
+    }
+
+    private void requireLicenseeFilterAllowed(User requester, ProspectListFilters filters) {
+        if (filters.licenseeId() != null && requester.getRole() != UserRole.SUPER_ADMIN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Filtering by licensee is only available to Super Admin");
+        }
+    }
+
+    // Narrows a listing by the optional filters, then orders it by createdAt (newest first by default).
+    private List<Prospect> applyFiltersAndSort(List<Prospect> prospects, ProspectListFilters f) {
+        String city = f.city() == null || f.city().isBlank() ? null : f.city().trim();
+        Set<Integer> licenseeProspectIds = f.licenseeId() == null ? null
+                : prospectLicenseeRepository.findByLicenseeId(f.licenseeId()).stream()
+                        .map(ProspectLicensee::getProspectId).collect(Collectors.toSet());
+
+        Comparator<Prospect> byCreatedAt = Comparator.comparing(Prospect::getCreatedAt,
+                f.ascending() ? Comparator.nullsLast(Comparator.<LocalDateTime>naturalOrder())
+                              : Comparator.nullsLast(Comparator.<LocalDateTime>reverseOrder()));
+        Comparator<Prospect> byId = Comparator.comparing(Prospect::getId,
+                f.ascending() ? Comparator.<Integer>naturalOrder() : Comparator.<Integer>reverseOrder());
+
+        return prospects.stream()
+                .filter(p -> city == null || city.equalsIgnoreCase(p.getCity() == null ? null : p.getCity().trim()))
+                .filter(p -> f.status() == null || p.getStatus() == f.status())
+                .filter(p -> f.programType() == null || p.getProgramType() == f.programType())
+                .filter(p -> f.classificationType() == null || p.getClassificationType() == f.classificationType())
+                .filter(p -> licenseeProspectIds == null || licenseeProspectIds.contains(p.getId()))
+                .sorted(byCreatedAt.thenComparing(byId))
+                .toList();
     }
 
     // Admins, linked licensees and the assigned associate get full details; everyone else gets the
@@ -760,9 +810,12 @@ public class ProspectServiceImpl implements ProspectService {
 
     @Override
     @Transactional(readOnly = true)
-    public ProspectsPageResponse searchProspects(Integer requestingUserId, String q, String scope, ProspectType type, int page, int limit) {
+    public ProspectsPageResponse searchProspects(Integer requestingUserId, String q, String scope, ProspectType type,
+                                                 ProspectListFilters filters, int page, int limit) {
         User requestingUser = userRepository.findById(requestingUserId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+
+        requireLicenseeFilterAllowed(requestingUser, filters);
 
         boolean isAdmin = requestingUser.getRole() == UserRole.ADMIN || requestingUser.getRole() == UserRole.SUPER_ADMIN;
         boolean scopeAll = "all".equalsIgnoreCase(scope) || isAdmin;
@@ -791,6 +844,7 @@ public class ProspectServiceImpl implements ProspectService {
         long provisionalCount = prospects.stream().filter(p -> p.getStatus() == ProspectStatus.PROVISIONAL).count();
         long unprotectedCount = prospects.stream().filter(p -> p.getStatus() == ProspectStatus.UNPROTECTED).count();
 
+        prospects = applyFiltersAndSort(prospects, filters);
         List<ProspectResponse> allResponses = toVisibleResponses(requestingUser, prospects);
 
         int start = page * limit;

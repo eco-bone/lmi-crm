@@ -1,12 +1,15 @@
 package com.lmi.crm.controller;
 
 import com.lmi.crm.dto.request.AddProspectRequest;
+import com.lmi.crm.dto.request.ProspectListFilters;
 import com.lmi.crm.dto.request.UpdateProspectRequest;
 import com.lmi.crm.dto.response.ApiResponse;
 import com.lmi.crm.dto.response.DuplicateCheckResponse;
 import com.lmi.crm.dto.response.ImportResult;
 import com.lmi.crm.dto.response.ProspectResponse;
 import com.lmi.crm.dto.response.ProspectsPageResponse;
+import com.lmi.crm.enums.ClassificationType;
+import com.lmi.crm.enums.ProspectProgramType;
 import com.lmi.crm.enums.ProspectStatus;
 import com.lmi.crm.enums.ProspectType;
 import com.lmi.crm.enums.ProvisionalDecision;
@@ -15,11 +18,13 @@ import com.lmi.crm.service.ProspectService;
 import com.lmi.crm.util.SecurityUtils;
 import jakarta.validation.Valid;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 
@@ -43,12 +48,19 @@ public class ProspectController {
             @RequestParam(required = false) ProspectType type,
             @RequestParam(required = false) Integer licenseeId,
             @RequestParam(required = false) Integer associateId,
+            @RequestParam(required = false) String city,
+            @RequestParam(required = false) ProspectStatus status,
+            @RequestParam(required = false) ProspectProgramType programType,
+            @RequestParam(required = false) ClassificationType classificationType,
+            @RequestParam(defaultValue = "desc") String sortDir,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "5") int limit) {
         Integer requestingUserId = null;
         try {
             requestingUserId = SecurityUtils.getCurrentUserId();
-            Object response = prospectService.getProspects(requestingUserId, getAll, type, licenseeId, associateId, page, limit);
+            ProspectListFilters filters = new ProspectListFilters(city, status, programType, classificationType,
+                    licenseeId, parseAscending(sortDir));
+            Object response = prospectService.getProspects(requestingUserId, getAll, type, associateId, filters, page, limit);
             return ResponseEntity.ok(ApiResponse.success("Prospects retrieved successfully", response));
         } catch (RuntimeException ex) {
             log.error("GET /api/prospects — failed — requestingUserId: {}, getAll: {}, type: {}, licenseeId: {}, associateId: {} — {}", requestingUserId, getAll, type, licenseeId, associateId, ex.getMessage(), ex);
@@ -59,19 +71,35 @@ public class ProspectController {
         }
     }
 
+    @GetMapping("/cities")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ApiResponse<List<String>>> getProspectCities(
+            @RequestParam(required = false) ProspectType type) {
+        log.info("GET /api/prospects/cities — type: {}", type);
+        return ResponseEntity.ok(ApiResponse.success("Cities retrieved successfully", prospectService.getProspectCities(type)));
+    }
+
     @GetMapping("/search")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<ApiResponse<ProspectsPageResponse>> searchProspects(
             @RequestParam String q,
             @RequestParam(defaultValue = "own") String scope,
             @RequestParam(required = false) ProspectType type,
+            @RequestParam(required = false) Integer licenseeId,
+            @RequestParam(required = false) String city,
+            @RequestParam(required = false) ProspectStatus status,
+            @RequestParam(required = false) ProspectProgramType programType,
+            @RequestParam(required = false) ClassificationType classificationType,
+            @RequestParam(defaultValue = "desc") String sortDir,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int limit) {
         Integer requestingUserId = null;
         try {
             requestingUserId = SecurityUtils.getCurrentUserId();
             log.info("GET /api/prospects/search — requestingUserId: {}, q: {}, scope: {}, type: {}", requestingUserId, q, scope, type);
-            ProspectsPageResponse response = prospectService.searchProspects(requestingUserId, q, scope, type, page, limit);
+            ProspectListFilters filters = new ProspectListFilters(city, status, programType, classificationType,
+                    licenseeId, parseAscending(sortDir));
+            ProspectsPageResponse response = prospectService.searchProspects(requestingUserId, q, scope, type, filters, page, limit);
             return ResponseEntity.ok(ApiResponse.success("Search results retrieved successfully", response));
         } catch (RuntimeException ex) {
             log.error("GET /api/prospects/search — failed — requestingUserId: {}, q: {}, scope: {}, type: {} — {}", requestingUserId, q, scope, type, ex.getMessage(), ex);
@@ -291,5 +319,11 @@ public class ProspectController {
             log.error("POST /api/prospects/{}/extension-request — unexpected error — requestingUserId: {}", id, requestingUserId, ex);
             throw ex;
         }
+    }
+
+    private static boolean parseAscending(String sortDir) {
+        if ("asc".equalsIgnoreCase(sortDir)) return true;
+        if ("desc".equalsIgnoreCase(sortDir)) return false;
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "sortDir must be 'asc' or 'desc'");
     }
 }

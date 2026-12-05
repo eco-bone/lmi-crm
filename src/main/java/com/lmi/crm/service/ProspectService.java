@@ -38,6 +38,8 @@ public interface ProspectService {
 
     List<DuplicateCheckResponse> checkDuplicateProspects(String companyName);
 
+    List<String> getProspectCities(ProspectType type);
+
     ProspectsPageResponse searchProspects(Integer requestingUserId, String q, String scope, ProspectType type,
                                           ProspectListFilters filters, int page, int limit);
 }

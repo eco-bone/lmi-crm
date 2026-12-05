@@ -540,6 +540,30 @@ public class ProspectServiceImpl implements ProspectService {
         return response;
     }
 
+    /**
+     * Distinct cities of non-deleted prospects (optionally of one type), for the city filter dropdown.
+     * Values differing only in case or surrounding spaces are merged; the most common spelling is shown.
+     * Sorted alphabetically.
+     */
+    @Override
+    @Transactional(readOnly = true)
+    public List<String> getProspectCities(ProspectType type) {
+        List<String> cities = type == null ? prospectRepository.findCities() : prospectRepository.findCitiesByType(type);
+        Map<String, Map<String, Long>> spellingsByCity = cities.stream()
+                .map(String::trim)
+                .filter(c -> !c.isEmpty())
+                .collect(Collectors.groupingBy(String::toLowerCase,
+                        Collectors.groupingBy(c -> c, Collectors.counting())));
+
+        return spellingsByCity.values().stream()
+                .map(spellings -> spellings.entrySet().stream()
+                        .max(Map.Entry.<String, Long>comparingByValue()
+                                .thenComparing(Map.Entry.<String, Long>comparingByKey().reversed()))
+                        .orElseThrow().getKey())
+                .sorted(String.CASE_INSENSITIVE_ORDER)
+                .toList();
+    }
+
     private void requireLicenseeFilterAllowed(User requester, ProspectListFilters filters) {
         if (filters.licenseeId() != null && requester.getRole() != UserRole.SUPER_ADMIN) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Filtering by licensee is only available to Super Admin");

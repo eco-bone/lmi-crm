@@ -161,4 +161,17 @@ class ProspectListFilterSortTest {
         assertThrows(ResponseStatusException.class,
                 () -> list(LICENSEE_A, filters(null, null, null, null, 12, false), 0, 10));
     }
+
+    @Test
+    void citiesAreMergedByCaseAndSpacesUsingTheMostCommonSpelling() {
+        when(prospectRepository.findCitiesByType(ProspectType.CLIENT))
+                .thenReturn(List.of("Mumbai", "mumbai ", "Mumbai", " pune", "Delhi", "  ", "Pune"));
+        assertEquals(List.of("Delhi", "Mumbai", "Pune"), service.getProspectCities(ProspectType.CLIENT));
+    }
+
+    @Test
+    void citiesWithoutTypeCoverAllRecords() {
+        when(prospectRepository.findCities()).thenReturn(List.of("BLR", "Bangalore"));
+        assertEquals(List.of("Bangalore", "BLR"), service.getProspectCities(null));
+    }
 }

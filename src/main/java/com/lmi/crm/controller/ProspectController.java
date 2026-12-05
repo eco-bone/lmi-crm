@@ -71,6 +71,14 @@ public class ProspectController {
         }
     }
 
+    @GetMapping("/cities")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ApiResponse<List<String>>> getProspectCities(
+            @RequestParam(required = false) ProspectType type) {
+        log.info("GET /api/prospects/cities — type: {}", type);
+        return ResponseEntity.ok(ApiResponse.success("Cities retrieved successfully", prospectService.getProspectCities(type)));
+    }
+
     @GetMapping("/search")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<ApiResponse<ProspectsPageResponse>> searchProspects(

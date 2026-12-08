@@ -17,6 +17,12 @@ public interface ProspectRepository extends JpaRepository<Prospect, Integer> {
 
     List<Prospect> findByDeletionStatusFalse();
 
+    @Query("SELECT p.city FROM Prospect p WHERE p.deletionStatus = false AND p.city IS NOT NULL")
+    List<String> findCities();
+
+    @Query("SELECT p.city FROM Prospect p WHERE p.deletionStatus = false AND p.city IS NOT NULL AND p.type = :type")
+    List<String> findCitiesByType(@Param("type") ProspectType type);
+
     Optional<Prospect> findByContactFirstNameIgnoreCaseAndContactLastNameIgnoreCaseAndCompanyNameIgnoreCaseAndDeletionStatusFalse(
             String contactFirstName, String contactLastName, String companyName);
 
